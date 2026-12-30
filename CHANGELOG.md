@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Support a GPU on a remote Docker host: optional `docker.private_address`,
+  `docker.shm_size` (default `32g`) and per-GPU `notebook_port`; pin
+  `CUDA_VISIBLE_DEVICES` when `device` is a `GPU-<UUID>`. Without these options the
+  container arguments are unchanged.
+
 - Add a native staging/ownership installer with private backups, immutable release
   hashes and release-specific approval receipts; no automatic service activation.
 - Preserve loopback and school-LAN SSH listeners and existing host key identity.

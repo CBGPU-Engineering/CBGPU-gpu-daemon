@@ -132,6 +132,7 @@ impl Docker {
         runner: Arc<dyn Runner>,
     ) -> Result<Self> {
         config.validate()?;
+        let private_address = config.docker.private_address.unwrap_or(private_address);
         let octets = private_address.octets();
         let tailnet = octets[0] == 100 && (64..=127).contains(&octets[1]);
         if private_address.is_unspecified()
@@ -254,12 +255,16 @@ impl Docker {
             "--gpus".into(),
             format!("device={}", gpu.device),
             "--shm-size".into(),
-            "32g".into(),
+            self.config.docker.shm_size.clone(),
             "-e".into(),
             "JUPYTER_SKIP_TRASH=yes".into(),
             "--restart".into(),
             "always".into(),
         ];
+        // WSL2 may expose every card despite --gpus device=, so also pin CUDA to the UUID.
+        if gpu.device.starts_with("GPU-") {
+            args.extend(["-e".into(), format!("CUDA_VISIBLE_DEVICES={}", gpu.device)])
+        }
         let mut addresses = Vec::new();
         for address in [
             "127.0.0.1".to_owned(),
@@ -289,6 +294,9 @@ impl Docker {
                     self.host_key_directory(id).display()
                 ),
             ])
+        }
+        if let Some(port) = gpu.notebook_port {
+            args.extend(["-p".into(), format!("{}:{port}:8889", self.private_address)])
         }
         args.push(self.config.docker.image.clone());
         args

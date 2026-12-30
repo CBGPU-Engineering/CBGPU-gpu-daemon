@@ -20,6 +20,7 @@ fn config(directory: &std::path::Path) -> Config {
                 device: "0".into(),
                 host_port: 8001,
                 ssh_port: Some(2201),
+                notebook_port: None,
             },
         )]),
         docker: DockerConfig {
@@ -28,6 +29,8 @@ fn config(directory: &std::path::Path) -> Config {
             container_port: 8888,
             school_bind_address: "10.138.23.12".into(),
             ssh_host_keys_dir: directory.to_string_lossy().into_owned(),
+            private_address: None,
+            shm_size: "32g".into(),
         },
         poll_interval_seconds: 30,
         initialize_idle_containers: false,
@@ -721,5 +724,103 @@ async fn fresh_same_booking_extension_preserves_runtime_across_original_deadline
             .unwrap()
             .iter()
             .any(|call| call == "reset1")
+    );
+}
+
+fn yaml_docker(docker_extra: &str, gpu: &str) -> Result<Docker> {
+    let config: Config = serde_yaml_ng::from_str(&format!(
+        "supabase_url: http://127.0.0.1:54321\nsupabase_anon_key: synthetic-anon\ndocker:\n  image: cbgpu/gpu-ssh:latest\n  container_port: 8888\n{docker_extra}gpus:\n  4: {gpu}\n"
+    ))
+    .unwrap();
+    Docker::new(
+        config,
+        "100.100.0.1".parse().unwrap(),
+        Arc::new(MockRunner {
+            calls: Mutex::new(vec![]),
+            fail_create: false,
+            fail_start_once: Mutex::new(false),
+        }),
+    )
+}
+#[test]
+fn defaults_keep_the_local_gpu_create_arguments_unchanged() {
+    let docker = yaml_docker(
+        "  school_bind_address: 10.0.0.1\n",
+        "{username: gpu4, container: jupiterhub_gpu4, device: '2', host_port: 8004}",
+    )
+    .unwrap();
+    assert_eq!(
+        docker.reset_arguments(4, &docker.config.gpus[&4], "next"),
+        [
+            "create",
+            "--name",
+            "next",
+            "--gpus",
+            "device=2",
+            "--shm-size",
+            "32g",
+            "-e",
+            "JUPYTER_SKIP_TRASH=yes",
+            "--restart",
+            "always",
+            "-p",
+            "127.0.0.1:8004:8888",
+            "-p",
+            "10.0.0.1:8004:8888",
+            "-p",
+            "100.100.0.1:8004:8888",
+            "cbgpu/gpu-ssh:latest",
+        ]
+    );
+}
+#[test]
+fn remote_gpu_options_pin_the_uuid_and_bind_only_the_remote_private_address() {
+    let docker = yaml_docker(
+        "  school_bind_address: 100.100.0.2\n  private_address: 100.100.0.2\n  shm_size: 16g\n",
+        "{username: gpu4, container: jupiterhub_gpu4, device: GPU-synthetic, host_port: 8004, notebook_port: 18889}",
+    )
+    .unwrap();
+    assert_eq!(
+        docker.reset_arguments(4, &docker.config.gpus[&4], "next"),
+        [
+            "create",
+            "--name",
+            "next",
+            "--gpus",
+            "device=GPU-synthetic",
+            "--shm-size",
+            "16g",
+            "-e",
+            "JUPYTER_SKIP_TRASH=yes",
+            "--restart",
+            "always",
+            "-e",
+            "CUDA_VISIBLE_DEVICES=GPU-synthetic",
+            "-p",
+            "127.0.0.1:8004:8888",
+            "-p",
+            "100.100.0.2:8004:8888",
+            "-p",
+            "100.100.0.2:18889:8889",
+            "cbgpu/gpu-ssh:latest",
+        ]
+    );
+}
+#[test]
+fn unsafe_remote_gpu_options_are_rejected() {
+    let gpu = "{username: gpu4, container: jupiterhub_gpu4, device: '0', host_port: 8004}";
+    for extra in [
+        "  school_bind_address: 8.8.8.8\n  private_address: 8.8.8.8\n",
+        "  school_bind_address: 100.100.0.2\n",
+        "  school_bind_address: 10.0.0.1\n  shm_size: '--privileged'\n",
+    ] {
+        assert!(yaml_docker(extra, gpu).is_err(), "{extra}");
+    }
+    assert!(
+        yaml_docker(
+            "  school_bind_address: 10.0.0.1\n",
+            "{username: gpu4, container: jupiterhub_gpu4, device: '0', host_port: 8004, notebook_port: 8004}",
+        )
+        .is_err()
     );
 }

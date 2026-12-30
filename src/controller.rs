@@ -12,6 +12,9 @@ pub struct GpuConfig {
     pub device: String,
     pub host_port: u16,
     pub ssh_port: Option<u16>,
+    /// Publishes the container's base-path notebook (8889) on the private address only.
+    #[serde(default)]
+    pub notebook_port: Option<u16>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct DockerConfig {
@@ -22,9 +25,17 @@ pub struct DockerConfig {
     pub school_bind_address: String,
     #[serde(default = "host_keys")]
     pub ssh_host_keys_dir: String,
+    /// Bind address of a remote Docker host; defaults to this machine's Tailscale address.
+    #[serde(default)]
+    pub private_address: Option<std::net::Ipv4Addr>,
+    #[serde(default = "shm_size")]
+    pub shm_size: String,
 }
 fn tunnel_image() -> String {
     "cloudflare/cloudflared:latest".into()
+}
+fn shm_size() -> String {
+    "32g".into()
 }
 fn host_keys() -> String {
     "/home/cbgpu/.local/share/cbgpu/gpu-ssh".into()
@@ -57,6 +68,11 @@ impl Config {
                 .all(|b| b.is_ascii_alphanumeric() || b"/._:@-".contains(&b))
             || self.docker.container_port == 0
             || !(1..=300).contains(&self.poll_interval_seconds)
+            || !self
+                .docker
+                .shm_size
+                .strip_suffix(['m', 'g'])
+                .is_some_and(|n| n.parse::<u32>().is_ok_and(|n| n > 0))
         {
             return Err(Failure("Invalid controller configuration"));
         }
@@ -65,7 +81,10 @@ impl Config {
             .school_bind_address
             .parse()
             .map_err(|_| Failure("School bind address must be a private IPv4 address"))?;
-        if !school.is_private() || school.is_loopback() || school.is_unspecified() {
+        if (!school.is_private() && self.docker.private_address != Some(school))
+            || school.is_loopback()
+            || school.is_unspecified()
+        {
             return Err(Failure(
                 "School bind address must be a private IPv4 address",
             ));
@@ -91,6 +110,9 @@ impl Config {
                 || !ports.insert(gpu.host_port)
                 || gpu
                     .ssh_port
+                    .is_some_and(|port| port == 0 || !ports.insert(port))
+                || gpu
+                    .notebook_port
                     .is_some_and(|port| port == 0 || !ports.insert(port))
             {
                 return Err(Failure("Invalid or colliding GPU configuration"));

@@ -391,6 +391,7 @@ async fn reset_stages_first_binds_explicit_interfaces_and_preserves_previous_fil
     let raw = create.join(" ");
     assert!(!raw.contains("--privileged"));
     assert!(!raw.contains("docker.sock"));
+    assert_eq!(create.last().unwrap(), "cbgpu/gpu-ssh:latest");
     assert!(raw.contains("/etc/ssh/hostkeys:ro"));
     assert!(
         calls
@@ -727,6 +728,8 @@ async fn fresh_same_booking_extension_preserves_runtime_across_original_deadline
     );
 }
 
+// Without ssh_port no host keys are mounted, and the image exits unless sshd has one.
+const NO_SSH_START: &str = "k=/etc/ssh/hostkeys/ssh_host_ed25519_key; [ -f $k ] || ssh-keygen -q -t ed25519 -N '' -f $k; exec /usr/local/bin/cbgpu-gpu-start --run";
 fn yaml_docker(docker_extra: &str, gpu: &str) -> Result<Docker> {
     let config: Config = serde_yaml_ng::from_str(&format!(
         "supabase_url: http://127.0.0.1:54321\nsupabase_anon_key: synthetic-anon\ndocker:\n  image: cbgpu/gpu-ssh:latest\n  container_port: 8888\n{docker_extra}gpus:\n  4: {gpu}\n"
@@ -770,6 +773,9 @@ fn defaults_keep_the_local_gpu_create_arguments_unchanged() {
             "-p",
             "100.100.0.1:8004:8888",
             "cbgpu/gpu-ssh:latest",
+            "sh",
+            "-c",
+            NO_SSH_START,
         ]
     );
 }
@@ -803,6 +809,9 @@ fn remote_gpu_options_pin_the_uuid_and_bind_only_the_remote_private_address() {
             "-p",
             "100.100.0.2:18889:8889",
             "cbgpu/gpu-ssh:latest",
+            "sh",
+            "-c",
+            NO_SSH_START,
         ]
     );
 }

@@ -299,6 +299,14 @@ impl Docker {
             args.extend(["-p".into(), format!("{}:{port}:8889", self.private_address)])
         }
         args.push(self.config.docker.image.clone());
+        // The image starts sshd first and exits without a host key; nothing publishes port 22 here.
+        if gpu.ssh_port.is_none() {
+            args.extend([
+                "sh".into(),
+                "-c".into(),
+                "k=/etc/ssh/hostkeys/ssh_host_ed25519_key; [ -f $k ] || ssh-keygen -q -t ed25519 -N '' -f $k; exec /usr/local/bin/cbgpu-gpu-start --run".into(),
+            ])
+        }
         args
     }
 }
